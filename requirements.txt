@@ -6,3 +6,5 @@ pypdf
 httpx
 python-multipart
 sqlalchemy
+streamlit
+requests

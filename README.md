@@ -1,227 +1,154 @@
-# 📄 RAG Document Question Answering System
+# RAG Document Question Answering System
 
-A full-stack Retrieval-Augmented Generation (RAG) system built with:
+A local, full-stack Retrieval-Augmented Generation (RAG) system built with **FastAPI**, **FAISS + BM25 Hybrid Search**, **Cross-Encoder Reranking**, **SentenceTransformers**, **Ollama (Qwen)**, and **Streamlit**.
 
-- FastAPI (Backend API)
-- FAISS (Vector Search)
-- SentenceTransformers (Embeddings)
-- Ollama (Local LLM)
-- Streamlit (Frontend UI)
-
-This project allows users to upload PDF documents and ask questions grounded strictly in the document content.
+Upload PDF documents, ask questions in a streaming chat UI, and get grounded answers with filename and page citations.
 
 ---
 
-## 🚀 Features
+## Features
 
-- 📤 Upload PDF documents
-- ✂️ Automatic text chunking
-- 🧠 Semantic embeddings (MiniLM)
-- 🔎 Vector similarity search with FAISS
-- 🤖 Local LLM inference via Ollama
-- 💬 Chat-style Streamlit interface
-- 📚 Source transparency (retrieved chunks shown)
-- 🛡️ Hallucination-controlled prompting
-
----
-
-## 🏗️ Architecture
-
-Streamlit UI
-↓
-FastAPI Backend
-↓
-Chunking → Embeddings → FAISS
-↑
-User Question → Retrieval → Context Injection → LLM → Answer
+- **Local LLM via Ollama (Qwen-ready):** Auto-detects installed Ollama models (preferring `qwen*`) and streams responses via `/api/chat`.
+- **Hybrid Search + Reranking:** Combines dense semantic search (`FAISS` + `all-MiniLM-L6-v2`) with `BM25` keyword scoring, then re-ranks candidates with a cross-encoder (`ms-marco-MiniLM-L-6-v2`).
+- **Conversational Query Rewriting:** Rewrites follow-up questions into standalone search queries using recent chat history.
+- **Persistent Vector Store:** Saves the FAISS index and chunk metadata (`source`, `page`) to `data/vector_store/` across restarts.
+- **Multi-Format Ingestion:** Supports `.pdf`, `.txt`, and `.md` files with sentence-aware chunking and page metadata.
+- **Containerized Deployment:** Includes `Dockerfile` and `docker-compose.yml` for one-command Docker startup.
+- **RAG Evaluation:** Includes `eval/evaluate_rag.py` to measure groundedness and end-to-end latency.
+- **Production Guardrails:** Prompt-injection filtering, `<context>` delimiting, secret redaction, optional API key auth, CORS, per-IP rate limiting, and PDF magic-byte/size validation.
+- **Clean Streaming Chat UI:** Multi-file PDF upload, document filtering, `top_k` controls, compact citations, and Markdown transcript export.
 
 ---
 
-## 📂 Project Structure
+## Architecture
 
-rag-document-qa/
-│
+```text
+Streamlit UI (frontend.py)
+   │  GET /health, /models, /documents
+   │  POST /upload, /ask/stream
+   ▼
+FastAPI Backend (app/main.py)
+   ├── Security Guardrails (app/guardrails.py)
+   ├── PDF Extraction & Chunking (app/document_processor.py)
+   ├── Embeddings: all-MiniLM-L6-v2 (app/embedding_service.py)
+   ├── Persistent FAISS + BM25 Store (app/vector_store.py)
+   ├── Cross-Encoder Reranker (app/reranker_service.py)
+   └── Ollama /api/chat + Query Rewriting (app/llm_service.py)
+```
+
+---
+
+## Project Structure
+
+```text
+genai-rag-document-qa/
 ├── app/
-│ ├── main.py
-│ ├── document_processor.py
-│ ├── embedding_service.py
-│ ├── vector_store.py
-│ └── llm_service.py
-│
-├── data/
-│ └── uploads/
-│
-├── frontend.py
+│   ├── main.py                # FastAPI routes (/upload, /ask, /ask/stream, /documents, /models)
+│   ├── guardrails.py          # Input/upload validation, prompt-injection & secret redaction
+│   ├── document_processor.py  # Page-aware PDF extraction & sentence-aware chunking
+│   ├── embedding_service.py   # SentenceTransformer embedding wrapper
+│   ├── vector_store.py        # Persistent FAISS + BM25 hybrid search
+│   ├── reranker_service.py    # Cross-encoder reranking with fallback
+│   └── llm_service.py         # Ollama /api/chat streaming & query rewriting
+├── tests/
+│   ├── test_document_processor.py
+│   ├── test_guardrails.py
+│   └── test_ai_enhancements.py
+├── frontend.py                # Streamlit chat UI
+├── start.sh                   # One-command launcher for backend + frontend
+├── .env.example               # Optional environment configuration
 ├── requirements.txt
 └── README.md
+```
 
 ---
 
-## ⚙️ Tech Stack
+## Quickstart
 
-| Layer      | Technology                              |
-| ---------- | --------------------------------------- |
-| Backend    | FastAPI                                 |
-| Frontend   | Streamlit                               |
-| Embeddings | SentenceTransformers (all-MiniLM-L6-v2) |
-| Vector DB  | FAISS                                   |
-| LLM        | Ollama (Mistral / Phi3)                 |
-| Language   | Python 3.11                             |
+### 1. Create Virtual Environment & Install Dependencies
+```bash
+python3 -m venv venv
+source venv/bin/activate      # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+### 2. Start Ollama & Pull a Qwen Model
+Install Ollama from [ollama.com](https://ollama.com), then run:
+```bash
+ollama pull qwen2.5:3b
+ollama serve
+```
+*(Any installed `qwen*` model in `ollama list` is picked up automatically.)*
+
+### 3. Run the Application
+Use the included launcher script:
+```bash
+chmod +x start.sh
+./start.sh
+```
+Or start with Docker Compose:
+```bash
+docker compose up --build
+```
+Or start both services manually in separate terminals:
+```bash
+uvicorn app.main:app --reload
+streamlit run frontend.py
+```
 
 ---
 
-## 🧪 How It Works
+## Configuration
 
-1. User uploads a PDF
-2. Text is extracted and chunked
-3. Chunks are embedded into 384-dimension vectors
-4. Vectors are stored in FAISS
-5. User asks a question
-6. Question is embedded
-7. Similar chunks are retrieved
-8. Context is injected into prompt
-9. Local LLM generates grounded answer
+Copy `.env.example` to `.env` (or export variables in your shell) to customize defaults:
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
+| `OLLAMA_MODEL` | `qwen2.5:3b` | Override default Ollama model tag |
+| `RAG_API_URL` | `http://127.0.0.1:8000` | FastAPI backend URL used by Streamlit |
+| `VECTOR_STORE_DIR` | `data/vector_store` | Directory for persisted FAISS index & chunks |
+| `ENABLE_RERANKER` | `true` | Enable cross-encoder reranking |
+| `RERANKER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder model name |
+| `RAG_API_KEY` | *(empty)* | Optional API key enforced via `X-API-Key` or Bearer token |
+| `RATE_LIMIT_PER_MINUTE` | `60` | Per-IP rate limit for `/upload`, `/ask`, `/ask/stream` |
+| `MAX_UPLOAD_MB` | `20` | Maximum allowed PDF upload size in MB |
 
 ---
 
-## 🛠 Installation
+## API Reference
 
-### 1️⃣ Clone the Repository
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Backend health check |
+| `GET` | `/models` | List installed Ollama models and resolved default |
+| `GET` | `/documents` | List indexed PDFs and chunk counts |
+| `POST` | `/upload` | Upload and index a PDF (`multipart/form-data`) |
+| `DELETE` | `/documents/{filename}` | Remove a document from the index and disk |
+| `POST` | `/ask` | Ask a question (JSON response with `answer`, `rewritten_query`, `sources`) |
+| `POST` | `/ask/stream` | Ask a question (NDJSON streaming tokens + `sources`) |
+
+### Example `curl` Requests
+```bash
+# Upload a PDF
+curl -F "file=@sample.pdf" http://127.0.0.1:8000/upload
+
+# Ask a question
+curl -X POST http://127.0.0.1:8000/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question": "What are the key takeaways?"}'
+```
+
+---
+
+## Running Tests
 
 ```bash
-git clone https://github.com/yourusername/rag-document-qa.git
-cd rag-document-qa
-2️⃣ Create Virtual Environment
-python -m venv venv
-source venv/bin/activate   # Mac/Linux
-venv\Scripts\activate      # Windows
-3️⃣ Install Dependencies
-pip install -r requirements.txt
-4️⃣ Install Ollama
+python3 -m unittest discover -s tests -v
+```
 
-Download from:
-https://ollama.com
+---
 
-Pull a lightweight model:
-
-ollama pull phi3:mini
-
-or
-
-ollama pull mistral
-▶️ Running the Application
-Start Backend
-uvicorn app.main:app --reload
-Start Frontend
-streamlit run frontend.py
-🌐 API Endpoints
-Upload Document
-POST /upload
-
-Uploads and indexes a PDF.
-
-Ask Question
-POST /ask
-
-Request Body:
-
-{
-  "question": "What is the main topic?"
-}
-
-Response:
-
-{
-  "question": "...",
-  "answer": "...",
-  "sources": [...]
-}
-⚠️ Current Limitations
-
-FAISS index is in-memory (reset on restart)
-
-No document separation (all chunks stored together)
-
-No authentication
-
-CPU-based inference (slower than GPU)
-
-🚀 Future Improvements
-
-Persistent FAISS index
-
-Multi-document support with metadata filtering
-
-Streaming token responses
-
-Hybrid search (BM25 + Vector)
-
-Authentication & multi-user support
-
-Docker deployment
-
-Cloud-ready architecture
-
-🎯 Learning Outcomes
-
-This project demonstrates:
-
-Retrieval-Augmented Generation (RAG)
-
-Vector embeddings
-
-Semantic search
-
-LLM prompt engineering
-
-Local model inference
-
-Full-stack GenAI application development
-
-📜 License
+## License
 
 MIT License
-
-
----
-
-# 💡 Pro Tip for GitHub
-
-After uploading:
-
-- Add a short demo GIF (screen recording)
-- Add screenshots of:
-  - Upload page
-  - Chat interface
-  - Source expansion
-- Add “⭐ If you found this useful, consider starring the repo”
-
-That increases credibility.
-
----
-
-# 🎯 What This Project Shows Recruiters
-
-It proves you understand:
-
-- RAG architecture
-- Vector databases
-- LLM integration
-- Backend API design
-- Full-stack AI systems
-- Debugging real infra issues
-
-This is not a toy script.
-This is a structured AI system.
-
----
-
-If you want, I can also:
-
-- Write a professional LinkedIn post for this
-- Help you structure this as a portfolio project
-- Convert it into Docker production setup
-- Upgrade it into Agentic RAG
-
-What’s next?
-```
